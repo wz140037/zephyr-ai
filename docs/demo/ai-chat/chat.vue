@@ -2,7 +2,8 @@
 import { ref, computed, nextTick, onMounted, onUnmounted } from "vue"
 import MarkdownIt from "markdown-it"
 import { chatAIStream } from "./chat"
-import { authMode } from "../api/config"
+import type { ChatTiming, ChatUsage } from "./chat"
+import { modelLabel } from "../api/config"
 
 // 渲染 AI 回答的 Markdown。html:false 不解析原始 HTML，天然防 XSS
 const md = new MarkdownIt({ html: false, linkify: true, breaks: true })
@@ -13,9 +14,9 @@ function renderMd(text: string) {
   return md.render(text || "")
 }
 
+// 访客不再需要填 key：请求走同源 /api/chat，由服务端转本机模型
 const input = ref("")
 const loading = ref(false)
-const conversationId = ref("")
 
 const chatRef = ref<HTMLElement>()
 const rootRef = ref<HTMLElement>()
@@ -63,49 +64,18 @@ onUnmounted(() => {
   chatRef.value?.removeEventListener("scroll", onChatScroll)
 })
 
-// 访客自带 key：只存在本机 localStorage，不经过任何服务端
-// 注意：构建时 VitePress 会做 SSR，服务端没有 localStorage，必须判存在
-const KEY_STORAGE = "zephyr_ai_key"
-const needKey = authMode === "byok"
-
-function readStoredKey() {
-  if (typeof localStorage === "undefined") return ""
-  return localStorage.getItem(KEY_STORAGE) || ""
+interface Msg {
+  role: "ai" | "user"
+  content: string
+  /** 这一轮的服务端耗时信息，仅用于展示，不进上下文 */
+  timing?: ChatTiming
+  usage?: ChatUsage
 }
 
-function writeStoredKey(v: string) {
-  if (typeof localStorage === "undefined") return
-  if (v) localStorage.setItem(KEY_STORAGE, v)
-  else localStorage.removeItem(KEY_STORAGE)
-}
-
-const apiKey = ref(readStoredKey())
-const keyDraft = ref(apiKey.value)
-const editingKey = ref(!apiKey.value)
-
-function saveKey() {
-  const v = keyDraft.value.trim()
-  apiKey.value = v
-  writeStoredKey(v)
-  editingKey.value = !v
-}
-
-function clearKey() {
-  apiKey.value = ""
-  keyDraft.value = ""
-  writeStoredKey("")
-  editingKey.value = true
-}
-
-const maskedKey = computed(() => {
-  const k = apiKey.value
-  return k.length > 10 ? `${k.slice(0, 5)}****${k.slice(-4)}` : k
-})
-
-const messages = ref([
+const messages = ref<Msg[]>([
   {
     role: "ai",
-    content: "你好，我是 Zephyr AI 助手，可以帮助你解答问题。"
+    content: `你好，我是 Zephyr AI 助手，由本机部署的 ${modelLabel} 模型驱动，有什么可以帮你？`
   }
 ])
 
@@ -115,7 +85,7 @@ const MAX_HISTORY = 20
 const history = ref<{ role: "user" | "assistant"; content: string }[]>([])
 
 const disabled = computed(() => {
-  return !input.value.trim() || loading.value || (needKey && !apiKey.value)
+  return !input.value.trim() || loading.value
 })
 
 function scrollBottom(force = false) {
@@ -130,10 +100,6 @@ function scrollBottom(force = false) {
 
 async function send() {
   if (!input.value.trim() || loading.value) return
-  if (needKey && !apiKey.value) {
-    editingKey.value = true
-    return
-  }
 
   // 主动发消息时强制回到底部，并重新跟随
   stickToBottom = true
@@ -162,16 +128,17 @@ async function send() {
 
   chatAIStream(
     {
-      messages: [...history.value],
-      conversationId: conversationId.value
+      messages: [...history.value]
     },
     {
       onMessage(text) {
         messages.value[aiIndex].content += text
         scrollBottom()
       },
-      onEnd() {
+      onEnd(meta) {
         loading.value = false
+        messages.value[aiIndex].timing = meta.timing
+        messages.value[aiIndex].usage = meta.usage
 
         // 这一轮答完了，把完整回答并进上下文
         const answer = messages.value[aiIndex].content
@@ -192,8 +159,7 @@ async function send() {
         // 这轮没答上来，把刚压入的提问撤回，别让下一轮带上一个没人回答的问题
         if (history.value[history.value.length - 1]?.role === "user") history.value.pop()
         loading.value = false
-      },
-      apiKey: needKey ? apiKey.value : undefined
+      }
     }
   )
 }
@@ -209,25 +175,7 @@ async function send() {
       <div class="chat-header">
         <div class="dot"></div>
         AI 智能问答
-      </div>
-
-      <!-- 访客自带 key：只在没配服务端代理时出现 -->
-      <div v-if="needKey" class="key-bar">
-        <template v-if="editingKey">
-          <input
-            v-model="keyDraft"
-            type="password"
-            placeholder="粘贴你的 DeepSeek API Key（sk- 开头）"
-            @keydown.enter="saveKey"
-          />
-          <button class="key-btn" @click="saveKey">保存</button>
-          <a class="key-link" href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener">去申请</a>
-        </template>
-        <template v-else>
-          <span class="key-ok">已使用本机 key：{{ maskedKey }}</span>
-          <span class="key-tip">仅存在浏览器本地，不会上传</span>
-          <button class="key-btn ghost" @click="clearKey">清除</button>
-        </template>
+        <span class="model-badge">本地 · {{ modelLabel }}</span>
       </div>
 
       <div class="chat-window" ref="chatRef">
@@ -235,6 +183,13 @@ async function send() {
         <div v-for="(msg, index) in messages" :key="index" :class="['msg', msg.role]">
           <div v-if="msg.role === 'ai'" class="md" v-html="renderMd(msg.content)"></div>
           <template v-else>{{ msg.content }}</template>
+
+          <!-- 服务端回传的耗时，顺带证明是实时流式输出而不是缓存 -->
+          <div v-if="msg.role === 'ai' && msg.timing" class="msg-meta">
+            <span v-if="msg.timing.first_token_ms != null">首字 {{ msg.timing.first_token_ms }}ms</span>
+            <span v-if="msg.timing.total_ms != null">耗时 {{ (msg.timing.total_ms / 1000).toFixed(1) }}s</span>
+            <span v-if="msg.usage?.total_tokens != null">{{ msg.usage.total_tokens }} tokens</span>
+          </div>
         </div>
 
         <!-- typing -->
@@ -263,18 +218,18 @@ async function send() {
     <div class="caps">
 
       <div class="cap">
-        <h3>实时 AI 对话</h3>
-        <p>基于大语言模型实现自然语言理解与智能回复。</p>
+        <h3>本地模型推理</h3>
+        <p>{{ modelLabel }} 跑在本机 llama.cpp 上，量化权重，对话内容不出内网。</p>
       </div>
 
       <div class="cap">
-        <h3>Dify Workflow</h3>
-        <p>通过 API 调用 Workflow 实现 AI 能力编排。</p>
+        <h3>流式响应</h3>
+        <p>SSE 逐字返回，首字延迟秒级；多轮上下文由前端维护，服务端无状态。</p>
       </div>
 
       <div class="cap">
-        <h3>企业级集成</h3>
-        <p>前端 Vue + Java 后端服务完整 AI 解决方案。</p>
+        <h3>私有化链路</h3>
+        <p>隧道 + 登录门 + 同源 /api/chat 反代，前端不持有任何模型密钥。</p>
       </div>
 
     </div>
@@ -320,6 +275,17 @@ async function send() {
   font-weight: 600;
 }
 
+/* 右上角的模型标识，一眼能看出当前跑的是本机模型 */
+.model-badge {
+  margin-left: auto;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(111, 181, 255, 0.14);
+  color: #4f7fd6;
+  font-size: 12px;
+  font-weight: 500;
+}
+
 .dot {
   width: 10px;
   height: 10px;
@@ -327,58 +293,13 @@ async function send() {
   background: linear-gradient(135deg, #6fb5ff, #8b6bff);
 }
 
-/* 访客自带的 key 提示条 */
-.key-bar {
+/* 服务端耗时回执 */
+.msg-meta {
   display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-  padding: 10px 18px;
-  border-bottom: 1px solid #eee;
-  background: #fbfcff;
-  font-size: 13px;
-
-  input {
-    flex: 1;
-    min-width: 220px;
-    padding: 8px 10px;
-    border: 1px solid #ddd;
-    border-radius: 8px;
-
-    &:focus {
-      outline: none;
-      border-color: #6fb5ff;
-      box-shadow: 0 0 0 3px rgba(111, 181, 255, .2);
-    }
-  }
-}
-
-.key-btn {
-  padding: 8px 14px;
-  border: none;
-  border-radius: 8px;
-  background: linear-gradient(135deg, #6fb5ff, #8b6bff);
-  color: #fff;
-  cursor: pointer;
-
-  &.ghost {
-    background: #eef2ff;
-    color: #5f6575;
-  }
-}
-
-.key-link {
-  color: #6fb5ff;
-  text-decoration: none;
-}
-
-.key-ok {
-  color: #2f9e44;
-}
-
-.key-tip {
-  font-size: 12px;
+  gap: 12px;
+  margin-top: 6px;
   color: #9aa3b2;
+  font-size: 12px;
 }
 
 /* chat window */
@@ -791,15 +712,6 @@ async function send() {
 
   .cap p {
     font-size: 13px;
-  }
-
-  .key-bar {
-    padding: 8px 14px;
-
-    input {
-      min-width: 0;
-      font-size: 16px;
-    }
   }
 }
 

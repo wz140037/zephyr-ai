@@ -1,21 +1,14 @@
-// 对话接口地址，三种模式：
-//   dev    → 走同源 /api/deepseek，由 .vitepress/config.mts 的 vite 代理转发（key 在 docs/.env）
-//   proxy  → 配了 VITE_API_BASE_URL，走自己的代理（如 Cloudflare Worker，需绑自有域名）
-//   byok   → 都没配，浏览器直连 DeepSeek，key 由访客自己填（存 localStorage，不上传）
+// 对话接口地址：统一走同源 /api/chat
+//   dev  → VitePress 的 vite 代理转发到 127.0.0.1:8090（见 .vitepress/config.mts）
+//   线上 → 本机 Node 静态服务把 /api/chat 反代到 zephyr-ai-service(:8090)
+// 前端不再持有 API key，也不再直连第三方模型服务。
 const env = (import.meta as any).env
-const apiBase = (env.VITE_API_BASE_URL ?? '').replace(/\/$/, '')
 
-export const authMode: 'dev' | 'proxy' | 'byok' = env.DEV ? 'dev' : apiBase ? 'proxy' : 'byok'
+export const chatEndpoint = '/api/chat'
 
-export const chatEndpoint =
-  authMode === 'dev'
-    ? '/api/deepseek/chat/completions'
-    : authMode === 'proxy'
-      ? `${apiBase}/chat/completions`
-      : 'https://api.deepseek.com/chat/completions'
-
-// DeepSeek 模型：deepseek-chat（通用）/ deepseek-reasoner（推理）
-export const model = env.VITE_DEEPSEEK_MODEL ?? 'deepseek-chat'
+// 展示用模型名。服务端有自己的默认值，这里只给 UI 显示
+export const modelLabel = env.VITE_MODEL_LABEL ?? 'Qwen3-4B'
+export const model = 'qwen3-4b'
 
 // 系统提示词：决定回答风格和边界。可用 VITE_SYSTEM_PROMPT 覆盖
 export const systemPrompt =
