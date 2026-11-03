@@ -28,11 +28,23 @@ export default defineConfig({
   vite: {
     server: {
       host: true,
-      // dev 代理：前端只请求同源 /api/chat，由本机 AI 服务处理
+      // dev 代理：前端只请求同源接口，密钥都留在 Node 侧
       proxy: {
         '/api/chat': {
           target: AI_UPSTREAM,
           changeOrigin: true
+        },
+        // DeepSeek 官方：线上由 fileserver 补 key，dev 下从环境变量读
+        '/api/deepseek': {
+          target: 'https://api.deepseek.com',
+          changeOrigin: true,
+          rewrite: (path) => path.replace(/^\/api\/deepseek/, ''),
+          configure: (proxy) => {
+            proxy.on('proxyReq', (proxyReq) => {
+              const key = process.env.DEEPSEEK_API_KEY
+              if (key) proxyReq.setHeader('Authorization', `Bearer ${key}`)
+            })
+          }
         }
       }
     }

@@ -3,7 +3,7 @@ import { ref, computed, nextTick, onMounted, onUnmounted } from "vue"
 import MarkdownIt from "markdown-it"
 import { chatAIStream } from "./chat"
 import type { ChatTiming, ChatUsage } from "./chat"
-import { modelLabel } from "../api/config"
+import { providers, providerList, DEFAULT_PROVIDER, PROVIDER_STORAGE, type ProviderId } from "../api/config"
 
 // 渲染 AI 回答的 Markdown。html:false 不解析原始 HTML，天然防 XSS
 const md = new MarkdownIt({ html: false, linkify: true, breaks: true })
@@ -67,15 +67,33 @@ onUnmounted(() => {
 interface Msg {
   role: "ai" | "user"
   content: string
+  /** 这一轮由哪个模型回答，切模型后回看对话能分清 */
+  model?: string
   /** 这一轮的服务端耗时信息，仅用于展示，不进上下文 */
   timing?: ChatTiming
   usage?: ChatUsage
 }
 
+// 模型切换：本地 Qwen3-4B ↔ DeepSeek 官方。选择存本机，刷新后保持
+// 构建时 VitePress 会做 SSR，服务端没有 localStorage，必须判存在
+function readStoredProvider(): ProviderId {
+  if (typeof localStorage === "undefined") return DEFAULT_PROVIDER
+  const v = localStorage.getItem(PROVIDER_STORAGE)
+  return v === "deepseek" || v === "local" ? v : DEFAULT_PROVIDER
+}
+
+const provider = ref<ProviderId>(readStoredProvider())
+
+function setProvider(id: ProviderId) {
+  if (loading.value || id === provider.value) return
+  provider.value = id
+  if (typeof localStorage !== "undefined") localStorage.setItem(PROVIDER_STORAGE, id)
+}
+
 const messages = ref<Msg[]>([
   {
     role: "ai",
-    content: `你好，我是 Zephyr AI 助手，由本机部署的 ${modelLabel} 模型驱动，有什么可以帮你？`
+    content: "你好，我是 Zephyr AI 助手。右上角可以在本地 Qwen3-4B 和 DeepSeek 官方 API 之间切换，有什么可以帮你？"
   }
 ])
 
@@ -113,12 +131,16 @@ async function send() {
 
   input.value = ""
 
+  // 这一轮用哪个模型，先固定下来（请求进行中切换按钮是禁用的）
+  const current = providers[provider.value]
+
   // 记录 AI 消息位置
   const aiIndex = messages.value.length
 
   messages.value.push({
     role: "ai",
-    content: ""
+    content: "",
+    model: current.model
   })
 
   // 进上下文：这一轮的提问
@@ -127,6 +149,7 @@ async function send() {
   loading.value = true
 
   chatAIStream(
+    provider.value,
     {
       messages: [...history.value]
     },
@@ -175,7 +198,22 @@ async function send() {
       <div class="chat-header">
         <div class="dot"></div>
         AI 智能问答
-        <span class="model-badge">本地 · {{ modelLabel }}</span>
+
+        <!-- 模型切换：本地 llama.cpp ↔ DeepSeek 官方 API -->
+        <div class="model-switch" role="group" aria-label="切换回答模型">
+          <button
+            v-for="p in providerList"
+            :key="p.id"
+            type="button"
+            :class="['model-opt', { active: provider === p.id }]"
+            :aria-pressed="provider === p.id"
+            :disabled="loading"
+            :title="`${p.label} ${p.extra}`"
+            @click="setProvider(p.id)"
+          >
+            {{ p.label }}<span class="opt-extra"> {{ p.extra }}</span>
+          </button>
+        </div>
       </div>
 
       <div class="chat-window" ref="chatRef">
@@ -185,7 +223,8 @@ async function send() {
           <template v-else>{{ msg.content }}</template>
 
           <!-- 服务端回传的耗时，顺带证明是实时流式输出而不是缓存 -->
-          <div v-if="msg.role === 'ai' && msg.timing" class="msg-meta">
+          <div v-if="msg.role === 'ai' && msg.model && msg.timing" class="msg-meta">
+            <span class="meta-model">{{ msg.model }}</span>
             <span v-if="msg.timing.first_token_ms != null">首字 {{ msg.timing.first_token_ms }}ms</span>
             <span v-if="msg.timing.total_ms != null">耗时 {{ (msg.timing.total_ms / 1000).toFixed(1) }}s</span>
             <span v-if="msg.usage?.total_tokens != null">{{ msg.usage.total_tokens }} tokens</span>
@@ -275,15 +314,49 @@ async function send() {
   font-weight: 600;
 }
 
-/* 右上角的模型标识，一眼能看出当前跑的是本机模型 */
-.model-badge {
+/* 右上角模型切换：分段控件，当前生效的那项高亮 */
+.model-switch {
   margin-left: auto;
-  padding: 3px 9px;
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
   border-radius: 999px;
-  background: rgba(111, 181, 255, 0.14);
-  color: #4f7fd6;
+  background: #eef2fb;
+  border: 1px solid rgba(226, 232, 248, 0.9);
+}
+
+.model-opt {
+  padding: 4px 10px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: #7b8496;
   font-size: 12px;
   font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color .2s, background .2s, box-shadow .2s;
+
+  /* 模板里的空格会被 Vue 压缩掉，靠 margin 撑开 */
+  .opt-extra {
+    margin-left: 4px;
+  }
+
+  &:hover:not(:disabled):not(.active) {
+    color: #4f7fd6;
+  }
+
+  &.active {
+    background: #fff;
+    color: #3b6fd4;
+    font-weight: 600;
+    box-shadow: 0 1px 3px rgba(63, 108, 210, 0.18);
+  }
+
+  &:disabled {
+    cursor: not-allowed;
+    opacity: .65;
+  }
 }
 
 .dot {
@@ -296,10 +369,16 @@ async function send() {
 /* 服务端耗时回执 */
 .msg-meta {
   display: flex;
+  flex-wrap: wrap;
   gap: 12px;
   margin-top: 6px;
   color: #9aa3b2;
   font-size: 12px;
+}
+
+.meta-model {
+  color: #6d7ba8;
+  font-weight: 500;
 }
 
 /* chat window */
@@ -660,6 +739,15 @@ async function send() {
   .chat-header {
     padding: 10px 14px;
     font-size: 13px;
+  }
+
+  /* 窄屏只留主标签，别把标题挤掉 */
+  .model-opt {
+    padding: 4px 8px;
+
+    .opt-extra {
+      display: none;
+    }
   }
 
   .chat-window {

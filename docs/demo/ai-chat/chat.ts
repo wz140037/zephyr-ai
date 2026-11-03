@@ -1,4 +1,4 @@
-import { chatEndpoint, systemPrompt } from "../api/config"
+import { providers, systemPrompt, type ProviderId } from "../api/config"
 
 export interface ChatMessage {
   role: "system" | "user" | "assistant"
@@ -28,22 +28,36 @@ export interface ChatStreamOptions {
 }
 
 /**
- * 调用本机 zephyr-ai-service（POST /api/chat）
+ * 流式对话，同时支持两种后端：
  *
- * 服务端 SSE 协议（与 OpenAI 不同，别照抄旧版）：
+ * 本地 zephyr-ai-service（POST /api/chat）的 SSE 帧：
  *   data: {"delta":"增量正文","done":false}
  *   data: {"delta":"","done":true,"usage":{...},"timing":{...}}
  *   data: [DONE]
  *
- * 注意：服务端只接受 messages / stream / model / temperature / top_p / max_tokens，
- * 多余字段会直接 400，所以这里不要顺手带上别的键。
+ * DeepSeek 官方（POST /api/deepseek/chat/completions）走 OpenAI 协议：
+ *   data: {"choices":[{"delta":{"content":"增量"}}]}
+ *   data: {"choices":[...],"usage":{...}}   ← stream_options.include_usage
+ *   data: [DONE]
+ *
+ * 本地服务对未知字段直接 400，所以两条分支各自组装 body，不要混着塞。
  */
-export async function chatAIStream(data: ChatRequest, { onMessage, onEnd, onError }: ChatStreamOptions = {}) {
+export async function chatAIStream(providerId: ProviderId, data: ChatRequest, { onMessage, onEnd, onError }: ChatStreamOptions = {}) {
+  const provider = providers[providerId]
+  const started = Date.now()
+  let firstTokenAt = 0
+
   let ended = false
   const meta: { timing?: ChatTiming; usage?: ChatUsage } = {}
   const end = () => {
     if (ended) return
     ended = true
+    const total = Date.now() - started
+    meta.timing = {
+      ...meta.timing,
+      total_ms: meta.timing?.total_ms ?? total,
+      first_token_ms: meta.timing?.first_token_ms ?? (firstTokenAt ? firstTokenAt - started : undefined)
+    }
     onEnd?.(meta)
   }
 
@@ -53,10 +67,20 @@ export async function chatAIStream(data: ChatRequest, { onMessage, onEnd, onErro
       ? [{ role: "system", content: systemPrompt }, ...data.messages]
       : [...data.messages]
 
-    const res = await fetch(chatEndpoint, {
+    const body =
+      provider.protocol === "zephyr"
+        ? { messages: payload, stream: true }
+        : {
+            model: provider.apiModel,
+            messages: payload,
+            stream: true,
+            stream_options: { include_usage: true }
+          }
+
+    const res = await fetch(provider.endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ messages: payload, stream: true })
+      body: JSON.stringify(body)
     })
 
     if (!res.ok || !res.body) {
@@ -96,15 +120,21 @@ export async function chatAIStream(data: ChatRequest, { onMessage, onEnd, onErro
           continue
         }
 
-        // 服务端中途出错会推一帧 error，别静默断流
-        if (obj?.error) throw new Error(String(obj.error))
+        // 两边出错都不会静默断流，这里统一抛出去
+        if (obj?.error) throw new Error(String(obj.error.message ?? obj.error))
 
-        if (obj?.delta) onMessage?.(String(obj.delta))
+        const text = provider.protocol === "zephyr" ? obj?.delta : obj?.choices?.[0]?.delta?.content
 
         if (obj?.timing) meta.timing = obj.timing
         if (obj?.usage) meta.usage = obj.usage
 
-        if (obj?.done) {
+        if (text) {
+          if (!firstTokenAt) firstTokenAt = Date.now()
+          onMessage?.(String(text))
+        }
+
+        // 本地服务用 done 标记收尾；OpenAI 协议靠 [DONE]，上面已经处理
+        if (provider.protocol === "zephyr" && obj?.done) {
           end()
           return
         }

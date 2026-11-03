@@ -1,14 +1,53 @@
-// 对话接口地址：统一走同源 /api/chat
-//   dev  → VitePress 的 vite 代理转发到 127.0.0.1:8090（见 .vitepress/config.mts）
-//   线上 → 本机 Node 静态服务把 /api/chat 反代到 zephyr-ai-service(:8090)
-// 前端不再持有 API key，也不再直连第三方模型服务。
+// 对话接口与模型来源
+//   本地（local）  → 同源 /api/chat，本机 Node 服务反代到 zephyr-ai-service(:8090) → llama.cpp
+//   DeepSeek（ds） → 同源 /api/deepseek/chat/completions，本机 Node 服务补 key 后转发官方 API
+// 两条链路都是同源，前端不持有任何密钥。
 const env = (import.meta as any).env
 
-export const chatEndpoint = '/api/chat'
+export type ProviderId = "local" | "deepseek"
 
-// 展示用模型名。服务端有自己的默认值，这里只给 UI 显示
-export const modelLabel = env.VITE_MODEL_LABEL ?? 'Qwen3-4B'
-export const model = 'qwen3-4b'
+export interface Provider {
+  id: ProviderId
+  /** 按钮主标签 */
+  label: string
+  /** 按钮补充说明（窄屏隐藏） */
+  extra: string
+  endpoint: string
+  /** 回执里展示的模型名 */
+  model: string
+  /** 实际发给接口的模型名 */
+  apiModel: string
+  /** 协议：本地是 {delta,done}，DeepSeek 是 OpenAI 的 choices[].delta */
+  protocol: "zephyr" | "openai"
+}
+
+export const providers: Record<ProviderId, Provider> = {
+  local: {
+    id: "local",
+    label: "本地",
+    extra: "Qwen3-4B",
+    endpoint: "/api/chat",
+    model: "Qwen3-4B",
+    apiModel: "qwen3-4b",
+    protocol: "zephyr"
+  },
+  deepseek: {
+    id: "deepseek",
+    label: "DeepSeek",
+    extra: "官方",
+    endpoint: "/api/deepseek/chat/completions",
+    model: "DeepSeek",
+    apiModel: env.VITE_DEEPSEEK_MODEL ?? "deepseek-chat",
+    protocol: "openai"
+  }
+}
+
+export const providerList: Provider[] = [providers.local, providers.deepseek]
+
+export const DEFAULT_PROVIDER: ProviderId = "local"
+
+/** 记住上次选的模型 */
+export const PROVIDER_STORAGE = "zephyr_ai_provider"
 
 // 系统提示词：决定回答风格和边界。可用 VITE_SYSTEM_PROMPT 覆盖
 export const systemPrompt =
