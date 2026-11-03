@@ -4,7 +4,7 @@ title: Zephyr AI 演示平台
 hero:
   name: "Zephyr AI"
   text: "轻量、实用的 AI 应用示例平台"
-  tagline: 基于 Dify + MiniMax 构建的 AI 应用演示平台
+  tagline: 本机 llama.cpp + Qwen3-4B 驱动的 AI 应用演示平台
   image:
     src: /image/hero.svg
     alt: Zephyr AI
@@ -14,13 +14,13 @@ hero:
       link: /ai-chat
     - theme: alt
       text: 📦 GitHub
-      link: https://github.com/你的github用户名/zephyr-ai
+      link: https://github.com/wz140037/zephyr-ai
 
 features:
   - icon:
       src: /icons/chat.svg
     title: AI 智能问答
-    details: 基于大语言模型实现实时聊天问答，支持 Dify Workflow 调用与 Java 后端 API 集成。
+    details: 本机模型流式对话，多轮上下文由前端维护；同源 /api/chat 反代，前端不持有任何密钥。
     link: /ai-chat
 
   - icon:
