@@ -1,4 +1,4 @@
-import { providers, systemPrompt, type ProviderId } from "../api/config"
+import { chatEndpoint, providersEndpoint, systemPrompt, type ProvidersPayload } from "../api/config"
 
 export interface ChatMessage {
   role: "system" | "user" | "assistant"
@@ -21,41 +21,53 @@ export interface ChatUsage {
   total_tokens?: number
 }
 
+export interface ChatMeta {
+  timing?: ChatTiming
+  usage?: ChatUsage
+  /** 服务端确认的模型来源与模型名 */
+  provider?: string
+  model?: string
+}
+
 export interface ChatStreamOptions {
   onMessage?: (text: string) => void
-  onEnd?: (meta: { timing?: ChatTiming; usage?: ChatUsage }) => void
+  onEnd?: (meta: ChatMeta) => void
   onError?: (err: unknown) => void
 }
 
+/** 拉取服务端支持的模型来源；失败返回 null，由调用方兜底 */
+export async function fetchProviders(): Promise<ProvidersPayload | null> {
+  try {
+    const res = await fetch(providersEndpoint, { headers: { Accept: "application/json" } })
+    if (!res.ok) return null
+    const data = await res.json()
+    if (!data || !Array.isArray(data.providers)) return null
+    return data as ProvidersPayload
+  } catch {
+    return null
+  }
+}
+
 /**
- * 流式对话，同时支持两种后端：
- *
- * 本地 zephyr-ai-service（POST /api/chat）的 SSE 帧：
+ * 流式对话。只有一种协议：
  *   data: {"delta":"增量正文","done":false}
- *   data: {"delta":"","done":true,"usage":{...},"timing":{...}}
+ *   data: {"delta":"","done":true,"provider":"local","model":"qwen3-4b","usage":{...},"timing":{...}}
  *   data: [DONE]
  *
- * DeepSeek 官方（POST /api/deepseek/chat/completions）走 OpenAI 协议：
- *   data: {"choices":[{"delta":{"content":"增量"}}]}
- *   data: {"choices":[...],"usage":{...}}   ← stream_options.include_usage
- *   data: [DONE]
- *
- * 本地服务对未知字段直接 400，所以两条分支各自组装 body，不要混着塞。
+ * provider 决定服务端走本机还是官方，前端不拼上游地址、不带任何密钥。
  */
-export async function chatAIStream(providerId: ProviderId, data: ChatRequest, { onMessage, onEnd, onError }: ChatStreamOptions = {}) {
-  const provider = providers[providerId]
+export async function chatAIStream(providerId: string, data: ChatRequest, { onMessage, onEnd, onError }: ChatStreamOptions = {}) {
   const started = Date.now()
   let firstTokenAt = 0
-
   let ended = false
-  const meta: { timing?: ChatTiming; usage?: ChatUsage } = {}
+
+  const meta: ChatMeta = {}
   const end = () => {
     if (ended) return
     ended = true
-    const total = Date.now() - started
     meta.timing = {
       ...meta.timing,
-      total_ms: meta.timing?.total_ms ?? total,
+      total_ms: meta.timing?.total_ms ?? Date.now() - started,
       first_token_ms: meta.timing?.first_token_ms ?? (firstTokenAt ? firstTokenAt - started : undefined)
     }
     onEnd?.(meta)
@@ -63,24 +75,14 @@ export async function chatAIStream(providerId: ProviderId, data: ChatRequest, { 
 
   try {
     // system 放最前面，后面接完整多轮历史，模型才能看见上文
-    const payload: ChatMessage[] = systemPrompt
+    const messages: ChatMessage[] = systemPrompt
       ? [{ role: "system", content: systemPrompt }, ...data.messages]
       : [...data.messages]
 
-    const body =
-      provider.protocol === "zephyr"
-        ? { messages: payload, stream: true }
-        : {
-            model: provider.apiModel,
-            messages: payload,
-            stream: true,
-            stream_options: { include_usage: true }
-          }
-
-    const res = await fetch(provider.endpoint, {
+    const res = await fetch(chatEndpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body)
+      body: JSON.stringify({ provider: providerId, messages, stream: true })
     })
 
     if (!res.ok || !res.body) {
@@ -120,21 +122,20 @@ export async function chatAIStream(providerId: ProviderId, data: ChatRequest, { 
           continue
         }
 
-        // 两边出错都不会静默断流，这里统一抛出去
-        if (obj?.error) throw new Error(String(obj.error.message ?? obj.error))
-
-        const text = provider.protocol === "zephyr" ? obj?.delta : obj?.choices?.[0]?.delta?.content
+        // 上游出错不会静默断流，服务端会在流里带 error
+        if (obj?.error) throw new Error(String(obj.error))
 
         if (obj?.timing) meta.timing = obj.timing
         if (obj?.usage) meta.usage = obj.usage
+        if (obj?.provider) meta.provider = String(obj.provider)
+        if (obj?.model) meta.model = String(obj.model)
 
-        if (text) {
+        if (obj?.delta) {
           if (!firstTokenAt) firstTokenAt = Date.now()
-          onMessage?.(String(text))
+          onMessage?.(String(obj.delta))
         }
 
-        // 本地服务用 done 标记收尾；OpenAI 协议靠 [DONE]，上面已经处理
-        if (provider.protocol === "zephyr" && obj?.done) {
+        if (obj?.done) {
           end()
           return
         }

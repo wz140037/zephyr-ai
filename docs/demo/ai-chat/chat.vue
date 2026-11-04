@@ -1,9 +1,9 @@
 <script lang="ts" setup>
 import { ref, computed, nextTick, onMounted, onUnmounted } from "vue"
 import MarkdownIt from "markdown-it"
-import { chatAIStream } from "./chat"
+import { chatAIStream, fetchProviders } from "./chat"
 import type { ChatTiming, ChatUsage } from "./chat"
-import { providers, providerList, DEFAULT_PROVIDER, PROVIDER_STORAGE, type ProviderId } from "../api/config"
+import { fallbackProviders, PROVIDER_STORAGE, type Provider } from "../api/config"
 
 // 渲染 AI 回答的 Markdown。html:false 不解析原始 HTML，天然防 XSS
 const md = new MarkdownIt({ html: false, linkify: true, breaks: true })
@@ -51,6 +51,7 @@ function onChatScroll() {
 
 onMounted(() => {
   measureHeight()
+  loadProviders()
   window.addEventListener("resize", measureHeight)
   window.addEventListener("orientationchange", measureHeight)
   window.visualViewport?.addEventListener("resize", measureHeight)
@@ -74,18 +75,43 @@ interface Msg {
   usage?: ChatUsage
 }
 
-// 模型切换：本地 Qwen3-4B ↔ DeepSeek 官方。选择存本机，刷新后保持
+// 模型切换：来源由服务端 /api/providers 下发，前端只负责记住上次的选择。
 // 构建时 VitePress 会做 SSR，服务端没有 localStorage，必须判存在
-function readStoredProvider(): ProviderId {
-  if (typeof localStorage === "undefined") return DEFAULT_PROVIDER
-  const v = localStorage.getItem(PROVIDER_STORAGE)
-  return v === "deepseek" || v === "local" ? v : DEFAULT_PROVIDER
+function readStoredProvider(): string {
+  if (typeof localStorage === "undefined") return ""
+  return localStorage.getItem(PROVIDER_STORAGE) || ""
 }
 
-const provider = ref<ProviderId>(readStoredProvider())
+const providerOptions = ref<Provider[]>([...fallbackProviders])
+const provider = ref<string>(readStoredProvider() || fallbackProviders[0].id)
 
-function setProvider(id: ProviderId) {
+function pickAvailable(list: Provider[], want: string): string {
+  const hit = list.find((p) => p.id === want && p.available)
+  if (hit) return hit.id
+  const first = list.find((p) => p.available)
+  return first ? first.id : list[0]?.id ?? "local"
+}
+
+// 服务端说了算：不可用的来源照样展示，但置灰并给出原因
+async function loadProviders() {
+  const payload = await fetchProviders()
+  if (!payload) {
+    // 服务端没回应就保持兜底列表，聊天本身仍会报错，不会静默
+    provider.value = pickAvailable(providerOptions.value, provider.value)
+    return
+  }
+  providerOptions.value = payload.providers.length ? payload.providers : [...fallbackProviders]
+  provider.value = pickAvailable(providerOptions.value, provider.value || payload.default)
+}
+
+const currentProvider = computed(
+  () => providerOptions.value.find((p) => p.id === provider.value) ?? providerOptions.value[0]
+)
+
+function setProvider(id: string) {
   if (loading.value || id === provider.value) return
+  const hit = providerOptions.value.find((p) => p.id === id)
+  if (hit && !hit.available) return
   provider.value = id
   if (typeof localStorage !== "undefined") localStorage.setItem(PROVIDER_STORAGE, id)
 }
@@ -93,7 +119,7 @@ function setProvider(id: ProviderId) {
 const messages = ref<Msg[]>([
   {
     role: "ai",
-    content: "你好，我是 Zephyr AI 助手。右上角可以在本地 Qwen3-4B 和 DeepSeek 官方 API 之间切换，有什么可以帮你？"
+    content: "你好，我是 Zephyr AI 助手。右上角可以在本地模型和官方 API 之间切换，有什么可以帮你？"
   }
 ])
 
@@ -132,7 +158,7 @@ async function send() {
   input.value = ""
 
   // 这一轮用哪个模型，先固定下来（请求进行中切换按钮是禁用的）
-  const current = providers[provider.value]
+  const current = currentProvider.value
 
   // 记录 AI 消息位置
   const aiIndex = messages.value.length
@@ -140,7 +166,7 @@ async function send() {
   messages.value.push({
     role: "ai",
     content: "",
-    model: current.model
+    model: current?.model ?? ""
   })
 
   // 进上下文：这一轮的提问
@@ -162,6 +188,8 @@ async function send() {
         loading.value = false
         messages.value[aiIndex].timing = meta.timing
         messages.value[aiIndex].usage = meta.usage
+        // 以服务端回执为准：它才知道最终用的是哪个模型
+        if (meta.model) messages.value[aiIndex].model = meta.model
 
         // 这一轮答完了，把完整回答并进上下文
         const answer = messages.value[aiIndex].content
@@ -202,16 +230,16 @@ async function send() {
         <!-- 模型切换：本地 llama.cpp ↔ DeepSeek 官方 API -->
         <div class="model-switch" role="group" aria-label="切换回答模型">
           <button
-            v-for="p in providerList"
+            v-for="p in providerOptions"
             :key="p.id"
             type="button"
-            :class="['model-opt', { active: provider === p.id }]"
+            :class="['model-opt', { active: provider === p.id, off: !p.available }]"
             :aria-pressed="provider === p.id"
-            :disabled="loading"
-            :title="`${p.label} ${p.extra}`"
+            :disabled="loading || !p.available"
+            :title="p.available ? `${p.label} ${p.badge}（${p.model}）` : `${p.label} 不可用：${p.reason || '服务端未启用'}`"
             @click="setProvider(p.id)"
           >
-            {{ p.label }}<span class="opt-extra"> {{ p.extra }}</span>
+            {{ p.label }}<span class="opt-extra">{{ p.badge }}</span>
           </button>
         </div>
       </div>
@@ -258,7 +286,7 @@ async function send() {
 
       <div class="cap">
         <h3>本地模型推理</h3>
-        <p>{{ modelLabel }} 跑在本机 llama.cpp 上，量化权重，对话内容不出内网。</p>
+        <p>Qwen3-4B 跑在本机 llama.cpp 上，量化权重，对话内容不出内网。</p>
       </div>
 
       <div class="cap">
@@ -267,8 +295,8 @@ async function send() {
       </div>
 
       <div class="cap">
-        <h3>私有化链路</h3>
-        <p>隧道 + 登录门 + 同源 /api/chat 反代，前端不持有任何模型密钥。</p>
+        <h3>密钥不落前端</h3>
+        <p>统一走服务端 /api/chat，官方 API 的密钥由服务端配置注入，浏览器只认识 provider 名字。</p>
       </div>
 
     </div>
@@ -355,7 +383,12 @@ async function send() {
 
   &:disabled {
     cursor: not-allowed;
-    opacity: .65;
+    opacity: .55;
+  }
+
+  /* 服务端标为不可用（如官方通道没配密钥） */
+  &.off {
+    text-decoration: line-through;
   }
 }
 
