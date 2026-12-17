@@ -9,7 +9,9 @@
     "docs:dev": "pnpm --filter docs docs:dev",
     "docs:build": "pnpm --filter docs docs:build",
     "docs:deploy": "gh-pages -d docs/.vitepress/dist -b pages -f",
-    "docs:publish": "pnpm docs:build && pnpm docs:deploy"
+    "docs:publish": "pnpm docs:build && pnpm docs:deploy",
+    "gateway:start": "node deploy/gateway.mjs",
+    "gateway:verify": "node deploy/verify-gateway.mjs"
   },
   "devDependencies": {
     "gh-pages": "^6.3.0"

@@ -8,6 +8,7 @@ build/
 .cache/
 **/.vitepress/cache/
 **/.vitepress/.temp/
+docs/reports/
 
 # ===== logs =====
 npm-debug.log*

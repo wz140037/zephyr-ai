@@ -1,0 +1,156 @@
+:root {
+  /* Brand */
+  --zai-color-brand-blue: #6fb5ff;
+  --zai-color-brand-violet: #8b6bff;
+  --zai-color-brand-blue-rgb: 111, 181, 255;
+  --zai-color-brand-violet-rgb: 139, 107, 255;
+  --zai-color-action-blue: #2563b8;
+  --zai-color-action-violet: #5b3fc4;
+  --zai-color-accent: #3a5fa6;
+  --zai-color-accent-strong: #2f5cab;
+  --zai-color-link: #1f5fbf;
+  --zai-color-focus: #1f5fbf;
+  --zai-color-code: #4b3fc2;
+
+  /* Surfaces */
+  --zai-color-surface-glass: rgba(255, 255, 255, 0.85);
+  --zai-color-surface-card: rgba(255, 255, 255, 0.65);
+  --zai-color-surface-ai: #f5f7ff;
+  --zai-color-surface-white: #ffffff;
+  --zai-color-surface-switch: #eef2fb;
+  --zai-color-surface-code: #1e1f2b;
+  --zai-color-surface-disabled: #e4e7ef;
+  --zai-color-surface-error: #fff5f5;
+  --zai-color-code-inline: rgba(139, 107, 255, 0.1);
+
+  /* Borders */
+  --zai-color-border-soft: rgba(230, 235, 255, 0.9);
+  --zai-color-border-switch: rgba(226, 232, 248, 0.9);
+  --zai-color-border-divider: #eeeeee;
+  --zai-color-border-input: #dddddd;
+  --zai-color-border-ai: #e6ebff;
+  --zai-color-border-quote: #dfe3f0;
+  --zai-color-border-error: #f1b8b8;
+
+  /* Text */
+  --zai-color-text-muted: #4f5d73;
+  --zai-color-text-meta: #5d6778;
+  --zai-color-text-model: #465782;
+  --zai-color-text-body: #525a6c;
+  --zai-color-text-typing: #5d6778;
+  --zai-color-text-code: #e6e6f0;
+  --zai-color-text-inverse: #ffffff;
+  --zai-color-text-disabled: #596274;
+  --zai-color-text-error: #9c1c1c;
+
+  /* Gradients */
+  --zai-gradient-brand: linear-gradient(
+    135deg,
+    var(--zai-color-action-blue),
+    var(--zai-color-action-violet)
+  );
+  --zai-gradient-brand-soft: linear-gradient(
+    120deg,
+    rgba(var(--zai-color-brand-blue-rgb), 0.15),
+    rgba(var(--zai-color-brand-violet-rgb), 0.15)
+  );
+  --zai-gradient-brand-text: linear-gradient(
+    90deg,
+    var(--zai-color-action-blue),
+    var(--zai-color-action-violet)
+  );
+  --zai-gradient-cap-line: linear-gradient(
+    90deg,
+    transparent,
+    var(--zai-color-brand-blue),
+    var(--zai-color-brand-violet),
+    transparent
+  );
+  --zai-chat-canvas-gradient:
+    radial-gradient(circle at 20% 10%, rgba(var(--zai-color-brand-blue-rgb), 0.15), transparent 40%),
+    radial-gradient(circle at 80% 0%, rgba(var(--zai-color-brand-violet-rgb), 0.15), transparent 40%);
+
+  /* Shadows and focus */
+  --zai-shadow-card: 0 10px 30px rgba(0, 0, 0, 0.06);
+  --zai-shadow-option-active: 0 1px 3px rgba(63, 108, 210, 0.18);
+  --zai-shadow-message: 0 4px 12px rgba(var(--zai-color-brand-blue-rgb), 0.35);
+  --zai-shadow-cap: 0 8px 24px rgba(0, 0, 0, 0.04);
+  --zai-shadow-cap-hover: 0 16px 40px rgba(0, 0, 0, 0.08);
+  --zai-shadow-send-hover: 0 6px 16px rgba(var(--zai-color-brand-blue-rgb), 0.35);
+  --zai-focus-ring: 0 0 0 3px var(--zai-color-focus);
+
+  /* Typography */
+  --zai-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --zai-font-size-xs: 12px;
+  --zai-font-size-sm: 13px;
+  --zai-font-size-base: 14px;
+  --zai-font-size-md: 15px;
+  --zai-font-size-lg: 17px;
+  --zai-font-size-input-mobile: 16px;
+  --zai-font-weight-medium: 500;
+  --zai-font-weight-semibold: 600;
+  --zai-line-height-base: 1.5;
+  --zai-line-height-relaxed: 1.6;
+
+  /* Radii */
+  --zai-radius-xs: 4px;
+  --zai-radius-sm: 6px;
+  --zai-radius-md: 8px;
+  --zai-radius-lg: 10px;
+  --zai-radius-card: 14px;
+  --zai-radius-pill: 999px;
+
+  /* Spacing scale (suffix matches pixel value) */
+  --zai-space-1: 1px;
+  --zai-space-2: 2px;
+  --zai-space-3: 3px;
+  --zai-space-4: 4px;
+  --zai-space-5: 5px;
+  --zai-space-6: 6px;
+  --zai-space-8: 8px;
+  --zai-space-9: 9px;
+  --zai-space-10: 10px;
+  --zai-space-12: 12px;
+  --zai-space-14: 14px;
+  --zai-space-16: 16px;
+  --zai-space-18: 18px;
+  --zai-space-22: 22px;
+  --zai-space-24: 24px;
+  --zai-space-28: 28px;
+
+  /* Borders, focus, effects, and motion */
+  --zai-border-width-hairline: 1px;
+  --zai-focus-outline-width: 2px;
+  --zai-blur-card: 6px;
+  --zai-blur-cap: 10px;
+  --zai-motion-fast: 0.2s;
+  --zai-motion-normal: 0.35s;
+  --zai-motion-typing: 1.4s;
+  --zai-motion-typing-delay: 0.2s;
+  --zai-hover-lift-subtle: -1px;
+  --zai-hover-lift-cap: -6px;
+  --zai-opacity-disabled: 0.55;
+  --zai-opacity-decorative: 0.6;
+  --zai-opacity-reduced-motion: 0.7;
+  --zai-opacity-blink-min: 0.2;
+
+  /* Chat layout */
+  --zai-chat-panel-height: 85vh;
+  --zai-chat-mobile-fallback-height: calc(100dvh - 96px);
+  --zai-chat-nav-offset: 64px;
+  --zai-chat-short-fallback-height: calc(
+    100dvh - var(--zai-chat-nav-offset) - var(--zai-space-8)
+  );
+  --zai-chat-mobile-min-height: 320px;
+  --zai-chat-send-width: 120px;
+  --zai-chat-send-min-width-mobile: 68px;
+  --zai-chat-send-min-width-narrow: 60px;
+  --zai-chat-status-dot-size: 10px;
+  --zai-chat-typing-dot-size: 6px;
+  --zai-chat-message-max-width: 65%;
+  --zai-chat-message-max-width-tablet: 78%;
+  --zai-chat-message-max-width-mobile: 88%;
+  --zai-chat-message-max-width-narrow: 92%;
+  --zai-chat-cap-min-width: 220px;
+  --zai-chat-cap-line-width: 2px;
+}
